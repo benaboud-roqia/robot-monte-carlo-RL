@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Robot Monte Carlo – Apprentissage off-policy</title>
+<style>
+  :root {
+    --bg: #0f1724;
+    --panel: #172234;
+    --panel-2: #1e2c42;
+    --text: #e6edf6;
+    --muted: #8da0b8;
+    --accent: #2ec4b6;
+    --gold: #ffb703;
+    --red: #ef476f;
+    --wall: #0a101a;
+    --cell: 120px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #1b2a44 0%, var(--bg) 60%);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  header { text-align: center; padding: 24px 16px 8px; }
+  header h1 { margin: 0; font-size: 1.9rem; letter-spacing: .5px; }
+  header p { margin: 6px 0 0; color: var(--muted); }
+
+  main {
+    display: flex; flex-wrap: wrap; gap: 24px;
+    justify-content: center; align-items: flex-start;
+    padding: 20px 16px 40px; max-width: 1100px; margin: 0 auto;
+  }
+
+  /* ---------- Grille ---------- */
+  .board-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .board {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, var(--cell));
+    grid-template-rows: repeat(3, var(--cell));
+    gap: 6px; padding: 6px;
+    background: #0b1320; border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.4);
+  }
+  .cell {
+    position: relative; border-radius: 10px;
+    background: var(--panel-2);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.wall {
+    background: repeating-linear-gradient(45deg, var(--wall), var(--wall) 8px, #121b29 8px, #121b29 16px);
+  }
+  .cell.goal { background: #1d3b3a; box-shadow: inset 0 0 0 2px var(--accent); }
+  .cell .name {
+    position: absolute; top: 6px; left: 8px;
+    font-size: .75rem; color: var(--muted); font-weight: 600;
+  }
+  .cell .arrow { font-size: 2.2rem; color: var(--gold); opacity: .85; }
+  .cell .q {
+    position: absolute; font-size: .68rem; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .cell .q.best { color: var(--gold); font-weight: 700; }
+  .q.U { top: 6px; left: 50%; transform: translateX(-50%); }
+  .q.D { bottom: 6px; left: 50%; transform: translateX(-50%); }
+  .q.L { left: 6px; top: 50%; transform: translateY(-50%); }
+  .q.R { right: 6px; top: 50%; transform: translateY(-50%); }
+  .goal-icon { font-size: 2.4rem; }
+
+  #robot {
+    position: absolute; width: var(--cell); height: var(--cell);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .28s ease; pointer-events: none;
+    z-index: 5;
+  }
+  #robot svg { width: 64px; height: 64px; filter: drop-shadow(0 4px 6px rgba(0,0,0,.5)); }
+  #robot.bump svg { animation: bump .3s; }
+  #robot.win svg { animation: win .6s; }
+  @keyframes bump { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  @keyframes win { 50% { transform: scale(1.3) rotate(10deg); } }
+
+  .pad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; }
+  .pad button { height: 44px; font-size: 1.2rem; padding: 0; }
+  .pad .empty { visibility: hidden; }
+
+  /* ---------- Panneau ---------- */
+  .panel {
+    background: var(--panel); border-radius: 14px; padding: 18px;
+    width: 420px; max-width: 100%;
+    box-shadow: 0 10px 30px rgba(0,0,0,.3);
+  }
+  .panel h2 { margin: 0 0 12px; font-size: 1.1rem; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .stat { background: var(--panel-2); border-radius: 10px; padding: 10px; text-align: center; }
+  .stat b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: .75rem; color: var(--muted); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid #2c3d58; border-radius: 9px;
+    padding: 9px 12px; font-size: .9rem; cursor: pointer;
+    transition: background .15s, transform .05s;
+  }
+  button:hover { background: #26395a; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); color: #062a27; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #3fd6c8; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .msg {
+    background: var(--panel-2); border-left: 3px solid var(--accent);
+    padding: 9px 12px; border-radius: 6px; font-size: .9rem; min-height: 40px;
+    margin-bottom: 14px;
+  }
+  .msg.warn { border-color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 4px; text-align: center; border-bottom: 1px solid #26344b; }
+  th { color: var(--muted); font-weight: 600; }
+  td.best { color: var(--gold); font-weight: 700; }
+
+  .log { margin-top: 14px; max-height: 170px; overflow-y: auto; font-size: .8rem; color: var(--muted); }
+  .log div { padding: 4px 0; border-bottom: 1px dashed #26344b; }
+  .log b { color: var(--text); }
+
+  .params { font-size: .8rem; color: var(--muted); margin-top: 10px; }
+
+  @media (max-width: 480px) { :root { --cell: 92px; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🤖 Robot Monte Carlo</h1>
+  <p>Guide le robot jusqu'à la batterie. À chaque arrivée, il apprend de ton trajet.</p>
+</header>
+
+<main>
+  <section class="board-wrap">
+    <div class="board" id="board">
+      <div id="robot">
+        <svg viewBox="0 0 64 64">
+          <line x1="32" y1="4" x2="32" y2="14" stroke="#8da0b8" stroke-width="3"/>
+          <circle cx="32" cy="5" r="4" fill="#ef476f"/>
+          <rect x="12" y="14" width="40" height="30" rx="9" fill="#d9e4f2"/>
+          <rect x="18" y="21" width="28" height="14" rx="6" fill="#0f1724"/>
+          <circle cx="26" cy="28" r="3.5" fill="#2ec4b6"/>
+          <circle cx="38" cy="28" r="3.5" fill="#2ec4b6"/>
+          <rect x="18" y="46" width="28" height="12" rx="4" fill="#aebdd0"/>
+          <rect x="6" y="24" width="6" height="12" rx="3" fill="#aebdd0"/>
+          <rect x="52" y="24" width="6" height="12" rx="3" fill="#aebdd0"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="pad">
+      <button class="empty"></button>
+      <button data-a="U" title="Haut (↑)">↑</button>
+      <button class="empty"></button>
+      <button data-a="L" title="Gauche (←)">←</button>
+      <button data-a="D" title="Bas (↓)">↓</button>
+      <button data-a="R" title="Droite (→)">→</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Partie en cours</h2>
+    <div class="stats">
+      <div class="stat"><b id="nbPas">0</b><span>pas</span></div>
+      <div class="stat"><b id="score">0</b><span>récompenses</span></div>
+      <div class="stat"><b id="nbEp">0</b><span>épisodes appris</span></div>
+    </div>
+
+    <div class="buttons">
+      <button class="primary" id="btnAuto">▶ Le robot joue seul</button>
+      <button id="btnCours">📚 Charger les 5 épisodes du cours</button>
+      <button id="btnReset">↺ Tout effacer</button>
+    </div>
+
+    <div class="msg" id="msg">Utilise les flèches du clavier (ou les boutons) pour déplacer le robot depuis S1.</div>
+
+    <h2>Table Q</h2>
+    <table>
+      <thead><tr><th>État</th><th>U ↑</th><th>D ↓</th><th>L ←</th><th>R →</th><th>Cible</th></tr></thead>
+      <tbody id="tableQ"></tbody>
+    </table>
+
+    <div class="log" id="log"></div>
+
+    <div class="params">γ = 0,9 · b(a|s) = 0,25 · −1 par pas, +10 en arrivant en S9 · échantillonnage d'importance pondéré</div>
+  </section>
+</main>
+
+<script>
+// ================= Paramètres et environnement =================
+const actions = ["U", "D", "L", "R"];
+const etats = ["S1", "S2", "S5", "S6", "S8"];
+const terminal = "S9";
+const gamma = 0.9;
+const probaB = 0.25;
+
+const deplacements = {
+  U: { S5: "S2", S8: "S5" },
+  D: { S2: "S5", S5: "S8", S6: "S9" },
+  L: { S2: "S1", S6: "S5" },
+  R: { S1: "S2", S5: "S6", S8: "S9" },
+};
+
+function bouger(etat, action) {
+  return deplacements[action][etat] || etat;
+}
+
+// Épisodes du cours : [[action, état], récompense]
+const episodesCours = [
+  [[["R","S1"],-1],[["D","S2"],-1],[["U","S5"],-1],[["D","S2"],-1],[["D","S5"],-1],[["R","S8"],10]],
+  [[["R","S1"],-1],[["D","S2"],-1],[["R","S5"],-1],[["U","S6"],-1],[["D","S6"],10]],
+  [[["R","S1"],-1],[["D","S2"],-1],[["D","S5"],-1],[["R","S8"],10]],
+  [[["R","S1"],-1],[["L","S2"],-1],[["R","S1"],-1],[["D","S2"],-1],[["R","S5"],-1],[["D","S6"],10]],
+  [[["R","S1"],-1],[["D","S2"],-1],[["D","S5"],-1],[["L","S8"],-1],[["R","S8"],10]],
+];
+
+// ================= Apprentissage Monte Carlo off-policy =================
+let Q, C, cible, nbEpisodes;
+
+function initialiser() {
+  Q = {}; C = {}; cible = {};
+  for (const s of etats) {
+    Q[s] = {}; C[s] = {};
+    for (const a of actions) { Q[s][a] = 0; C[s][a] = 0; }
+    cible[s] = "U";
+  }
+  nbEpisodes = 0;
+}
+
+function miseAJour(episode) {
+  let G = 0;
+  let W = 1;
+
+  for (let i = episode.length - 1; i >= 0; i--) {
+    const [[a, s], r] = episode[i];
+    G = r + gamma * G;
+
+    C[s][a] += W;
+    Q[s][a] += (W / C[s][a]) * (G - Q[s][a]);
+
+    // meilleure action (en cas d'égalité, la première de U, D, L, R)
+    let meilleure = actions[0];
+    for (const act of actions) {
+      if (Q[s][act] > Q[s][meilleure]) meilleure = act;
+    }
+    cible[s] = meilleure;
+
+    if (a !== cible[s]) break;
+    W /= probaB;   // pi(a|s) = 1, b(a|s) = 0.25
+  }
+  nbEpisodes++;
+}
+
+// ================= Interface =================
+const positions = {
+  S1: [0,0], S2: [0,1], S3: [0,2],
+  S4: [1,0], S5: [1,1], S6: [1,2],
+  S7: [2,0], S8: [2,1], S9: [2,2],
+};
+const murs = ["S3", "S4", "S7"];
+const fleches = { U: "↑", D: "↓", L: "←", R: "→" };
+
+const board = document.getElementById("board");
+const robot = document.getElementById("robot");
+const msg = document.getElementById("msg");
+
+let etatRobot = "S1";
+let episodeEnCours = [];
+let somme = 0;
+let enAuto = false;
+
+// construction de la grille
+for (const nom of Object.keys(positions)) {
+  const div = document.createElement("div");
+  div.className = "cell";
+  div.id = "cell-" + nom;
+  if (murs.includes(nom)) {
+    div.classList.add("wall");
+  } else {
+    div.innerHTML = `<span class="name">${nom}</span>`;
+    if (nom === terminal) {
+      div.classList.add("goal");
+      div.innerHTML += `<span class="goal-icon">🔋</span>`;
+    } else {
+      div.innerHTML += `<span class="arrow"></span>` +
+        actions.map(a => `<span class="q ${a}"></span>`).join("");
+    }
+  }
+  board.appendChild(div);
+}
+
+function placerRobot() {
+  const [ligne, col] = positions[etatRobot];
+  const pas = board.querySelector(".cell").offsetWidth + 6;
+  robot.style.left = "6px";
+  robot.style.top = "6px";
+  robot.style.transform = `translate(${col * pas}px, ${ligne * pas}px)`;
+}
+
+function animer(classe) {
+  robot.classList.remove(classe);
+  void robot.offsetWidth;
+  robot.classList.add(classe);
+}
+
+function afficher() {
+  document.getElementById("nbPas").textContent = episodeEnCours.length;
+  document.getElementById("score").textContent = somme;
+  document.getElementById("nbEp").textContent = nbEpisodes;
+
+  const appris = nbEpisodes > 0;
+  let lignes = "";
+  for (const s of etats) {
+    const cellule = document.getElementById("cell-" + s);
+    cellule.querySelector(".arrow").textContent = appris ? fleches[cible[s]] : "";
+    lignes += `<tr><td>${s}</td>`;
+    for (const a of actions) {
+      const best = appris && a === cible[s];
+      const q = cellule.querySelector(".q." + a);
+      q.textContent = Q[s][a].toFixed(2);
+      q.classList.toggle("best", best);
+      lignes += `<td class="${best ? "best" : ""}">${Q[s][a].toFixed(3)}</td>`;
+    }
+    lignes += `<td>${appris ? cible[s] : "–"}</td></tr>`;
+  }
+  document.getElementById("tableQ").innerHTML = lignes;
+}
+
+function message(texte, alerte = false) {
+  msg.textContent = texte;
+  msg.classList.toggle("warn", alerte);
+}
+
+function journal(texte) {
+  const log = document.getElementById("log");
+  const ligne = document.createElement("div");
+  ligne.innerHTML = texte;
+  log.prepend(ligne);
+}
+
+function resumeEpisode(ep) {
+  return ep.map(([[a, s]]) => `${s}${fleches[a]}`).join(" ") + " S9";
+}
+
+function nouvellePartie() {
+  etatRobot = "S1";
+  episodeEnCours = [];
+  somme = 0;
+  placerRobot();
+  afficher();
+}
+
+// un pas du robot ; renvoie true si l'épisode est terminé
+function jouer(action) {
+  if (etatRobot === terminal) return true;
+  const suivant = bouger(etatRobot, action);
+  const r = suivant === terminal ? 10 : -1;
+
+  episodeEnCours.push([[action, etatRobot], r]);
+  somme += r;
+
+  if (suivant === etatRobot) animer("bump");
+  etatRobot = suivant;
+  placerRobot();
+  afficher();
+
+  if (etatRobot === terminal) {
+    animer("win");
+    const ep = episodeEnCours;
+    if (!enAuto) {
+      miseAJour(ep);
+      journal(`<b>Épisode ${nbEpisodes}</b> (${somme >= 0 ? "+" : ""}${somme}) : ${resumeEpisode(ep)}`);
+      message(`Bravo ! Arrivé en ${ep.length} pas. Le robot a appris de ce trajet.`);
+    }
+    afficher();
+    setTimeout(nouvellePartie, 900);
+    return true;
+  }
+  return false;
+}
+
+// le robot suit la politique cible tout seul
+async function jouerSeul() {
+  if (nbEpisodes === 0) {
+    message("Le robot n'a encore rien appris : fais-lui au moins un trajet ou charge les épisodes du cours.", true);
+    return;
+  }
+  enAuto = true;
+  document.getElementById("btnAuto").disabled = true;
+  nouvellePartie();
+  message("Le robot suit sa politique cible…");
+
+  let fini = false;
+  for (let i = 0; i < 15 && !fini; i++) {
+    await new Promise(res => setTimeout(res, 450));
+    fini = jouer(cible[etatRobot]);
+  }
+
+  if (fini) {
+    message(`Le robot a atteint la batterie tout seul (récompense totale : ${somme}).`);
+  } else {
+    message("Le robot tourne en rond : sa politique n'est pas encore assez bonne. Montre-lui d'autres trajets !", true);
+    nouvellePartie();
+  }
+  enAuto = false;
+  document.getElementById("btnAuto").disabled = false;
+}
+
+// ================= Événements =================
+const touches = {
+  ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R",
+  z: "U", s: "D", q: "L", d: "R",
+};
+
+document.addEventListener("keydown", e => {
+  const a = touches[e.key];
+  if (a && !enAuto) { e.preventDefault(); jouer(a); }
+});
+
+document.querySelectorAll(".pad button[data-a]").forEach(btn =>
+  btn.addEventListener("click", () => { if (!enAuto) jouer(btn.dataset.a); })
+);
+
+document.getElementById("btnAuto").addEventListener("click", jouerSeul);
+
+document.getElementById("btnCours").addEventListener("click", () => {
+  if (enAuto) return;
+  episodesCours.forEach(ep => {
+    miseAJour(ep);
+    journal(`<b>Épisode ${nbEpisodes}</b> (cours) : ${resumeEpisode(ep)}`);
+  });
+  nouvellePartie();
+  message("Les 5 épisodes du cours ont été appris. Clique sur « Le robot joue seul » pour voir le résultat.");
+});
+
+document.getElementById("btnReset").addEventListener("click", () => {
+  if (enAuto) return;
+  initialiser();
+  document.getElementById("log").innerHTML = "";
+  nouvellePartie();
+  message("Tout est remis à zéro. Déplace le robot depuis S1.");
+});
+
+window.addEventListener("resize", placerRobot);
+
+initialiser();
+nouvellePartie();
+</script>
+</body>
